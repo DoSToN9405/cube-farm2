@@ -1,31 +1,50 @@
+
 name: Cube Farm 24/7
 
 on:
-  workflow_dispatch: # Позволяет запустить вручную кнопкой
-  schedule:
-    - cron: '0 */5 * * *' # Автозапуск каждые 5 часов
+  workflow_dispatch:
+  repository_dispatch:
+    types: [start-next-worker]
+
+permissions:
+  contents: write
 
 concurrency:
   group: cube-farm-group
-  cancel-in-progress: true # Останавливает старый процесс при запуске нового
+  cancel-in-progress: false
 
 jobs:
   farm:
     runs-on: ubuntu-latest
-    timeout-minutes: 310 # Работает ~5 часов до следующего перезапуска
+    timeout-minutes: 350
 
     steps:
-      - name: Скачивание кода
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Установка Python
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Установка requests
+      - name: Install requests
         run: pip install requests
 
-      - name: Запуск фермы
-        run: python3 telegramhash_cube_farm.py 0
-        
+      - name: Run Cube Farm
+        run: |
+          timeout --signal=TERM --kill-after=20s 290m \
+          python3 -u telegramhash_cube_farm.py 0
+        continue-on-error: true
+
+      - name: Start next worker
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sleep 15
+          curl --fail -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/$REPO/dispatches \
+            -d '{"event_type":"start-next-worker"}'
